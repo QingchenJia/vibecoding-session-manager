@@ -1,7 +1,7 @@
 {
   "name": "vibecoding-session-manager",
   "version": "0.1.0",
-  "description": "Terminal tool to manage AI coding agent sessions and skills across Claude Code, Codex, Copilot, Reasonix, OpenCode, and Gemini CLI.",
+  "description": "Terminal tool to manage AI coding agent sessions, media/checkpoints, orphan workspaces, and skills across Antigravity, Codex (Desktop & CLI), Claude Code, Copilot, Reasonix, OpenCode, and Gemini CLI.",
   "type": "module",
   "license": "MIT",
   "author": "QingchenJia",
@@ -15,6 +15,8 @@
     "coding-agent",
     "session-manager",
     "skill-manager",
+    "antigravity",
+    "codex-desktop",
     "claude-code",
     "codex",
     "copilot",

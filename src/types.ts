@@ -1,4 +1,30 @@
-export type AgentType = 'claude' | 'copilot' | 'codex' | 'reasonix' | 'opencode' | 'gemini';
+export type AgentType =
+  | 'claude'
+  | 'copilot'
+  | 'codex'
+  | 'antigravity'
+  | 'reasonix'
+  | 'opencode'
+  | 'gemini';
+
+export const VALID_AGENTS: AgentType[] = [
+  'claude',
+  'copilot',
+  'codex',
+  'antigravity',
+  'reasonix',
+  'opencode',
+  'gemini',
+];
+
+export interface StorageBreakdown {
+  /** Conversation transcripts, JSONL rollouts, and primary SQLite records */
+  transcriptBytes: number;
+  /** Screenshots, recordings, generated images, uploaded files, browser/computer-use assets */
+  mediaBytes: number;
+  /** Step outputs, file checkpoints/snapshots, artifacts, archived rollouts, scratch files */
+  checkpointBytes: number;
+}
 
 export interface Session {
   id: string;
@@ -7,6 +33,10 @@ export interface Session {
   path: string;
   lastModified: number;
   size: number;
+  workspacePath?: string;
+  isOrphanWorkspace?: boolean;
+  storageBreakdown?: StorageBreakdown;
+  source?: string;
 }
 
 export interface SessionGroup {
@@ -91,6 +121,9 @@ export interface AgentStatsData {
   agent: AgentType;
   sessionCount: number;
   totalSize: number;
+  orphanSessionCount?: number;
+  orphanSize?: number;
+  storageBreakdown?: StorageBreakdown;
   oldestSession?: { name: string; lastModified: number };
   newestSession?: { name: string; lastModified: number };
   quota?: QuotaInfo;
@@ -107,6 +140,9 @@ export interface SessionTokenData {
   name: string;
   size: number;
   lastModified: number;
+  workspacePath?: string;
+  isOrphanWorkspace?: boolean;
+  storageBreakdown?: StorageBreakdown;
   tokenUsage?: TokenUsage;
   messageCount?: number;
 }
