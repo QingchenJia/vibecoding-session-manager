@@ -103,6 +103,10 @@ export async function readCodexQuota(): Promise<QuotaInfo | undefined> {
   }
 }
 
+export async function readAntigravityQuota(): Promise<QuotaInfo | undefined> {
+  return undefined;
+}
+
 export async function readCopilotQuota(): Promise<QuotaInfo | undefined> {
   return undefined;
 }

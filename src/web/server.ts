@@ -1,10 +1,17 @@
 import http from 'node:http';
 import { exec } from 'node:child_process';
-import type { AgentType, SessionGroup, SessionTokenData } from '../types.js';
+import {
+  VALID_AGENTS,
+  type AgentType,
+  type SessionGroup,
+  type SessionTokenData,
+} from '../types.js';
 import { ScannerRegistry } from '../scanners/registry.js';
+import { aggregateStorageBreakdown } from '../ui/display.js';
 import {
   readClaudeQuota,
   readCodexQuota,
+  readAntigravityQuota,
   readCopilotQuota,
   readReasonixQuota,
   readOpenCodeQuota,
@@ -12,26 +19,35 @@ import {
 } from './quota.js';
 import { getDashboardHtml } from './html.js';
 
-const QUOTA_CACHE_TTL = 30_000; // 30 seconds
+const QUOTA_CACHE_TTL = 30_000;
+const AGENT_PATTERN = VALID_AGENTS.join('|');
 
 export async function startServer(options: {
   groups: SessionGroup[];
   port?: number;
 }): Promise<void> {
-  const { groups, port } = options;
+  const { port } = options;
   const registry = new ScannerRegistry();
 
-  // Quota cache to avoid hitting external APIs on every refresh
-  const quotaCache = new Map<AgentType, { data: import('../types.js').QuotaInfo | undefined; ts: number }>();
+  const quotaCache = new Map<
+    AgentType,
+    { data: import('../types.js').QuotaInfo | undefined; ts: number }
+  >();
 
-  async function getCachedQuota(agent: AgentType): Promise<import('../types.js').QuotaInfo | undefined> {
+  async function getCachedQuota(
+    agent: AgentType,
+  ): Promise<import('../types.js').QuotaInfo | undefined> {
     const cached = quotaCache.get(agent);
     if (cached && Date.now() - cached.ts < QUOTA_CACHE_TTL) {
       return cached.data;
     }
-    const quotaFns: Record<AgentType, () => Promise<import('../types.js').QuotaInfo | undefined>> = {
+    const quotaFns: Record<
+      AgentType,
+      () => Promise<import('../types.js').QuotaInfo | undefined>
+    > = {
       claude: readClaudeQuota,
       codex: readCodexQuota,
+      antigravity: readAntigravityQuota,
       copilot: readCopilotQuota,
       reasonix: readReasonixQuota,
       opencode: readOpenCodeQuota,
@@ -44,6 +60,9 @@ export async function startServer(options: {
     return data ?? cached?.data;
   }
 
+  const tokenRouteRegex = new RegExp(`^/api/tokens/(${AGENT_PATTERN})$`);
+  const sessionRouteRegex = new RegExp(`^/api/session/(${AGENT_PATTERN})/(.+)$`);
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://localhost`);
 
@@ -55,35 +74,53 @@ export async function startServer(options: {
       }
 
       if (url.pathname === '/api/stats') {
+        const liveGroups = await registry.discoverAll();
         const agents = [];
 
-        for (const group of groups) {
+        for (const group of liveGroups) {
           const totalSize = group.sessions.reduce((s, sess) => s + sess.size, 0);
-          const sorted = [...group.sessions].sort((a, b) => a.lastModified - b.lastModified);
+          const orphans = group.sessions.filter((s) => s.isOrphanWorkspace);
+          const orphanSize = orphans.reduce((s, sess) => s + sess.size, 0);
+          const storageBreakdown = aggregateStorageBreakdown(group.sessions);
+          const sorted = [...group.sessions].sort(
+            (a, b) => a.lastModified - b.lastModified,
+          );
           const quota = await getCachedQuota(group.agent);
 
           agents.push({
             agent: group.agent,
             sessionCount: group.sessions.length,
             totalSize,
+            orphanSessionCount: orphans.length > 0 ? orphans.length : undefined,
+            orphanSize: orphanSize > 0 ? orphanSize : undefined,
+            storageBreakdown,
             oldestSession: sorted[0]
               ? { name: sorted[0].name, lastModified: sorted[0].lastModified }
               : undefined,
             newestSession: sorted[sorted.length - 1]
-              ? { name: sorted[sorted.length - 1].name, lastModified: sorted[sorted.length - 1].lastModified }
+              ? {
+                  name: sorted[sorted.length - 1].name,
+                  lastModified: sorted[sorted.length - 1].lastModified,
+                }
               : undefined,
             quota,
           });
         }
 
-        const totalSessions = groups.reduce((s, g) => s + g.sessions.length, 0);
-        const totalSize = groups.reduce((s, g) => s + g.sessions.reduce((ss, sess) => ss + sess.size, 0), 0);
+        const totalSessions = liveGroups.reduce(
+          (s, g) => s + g.sessions.length,
+          0,
+        );
+        const totalSize = liveGroups.reduce(
+          (s, g) => s + g.sessions.reduce((ss, sess) => ss + sess.size, 0),
+          0,
+        );
 
         json(res, { agents, totalSessions, totalSize });
         return;
       }
 
-      const tokenMatch = url.pathname.match(/^\/api\/tokens\/(claude|copilot|codex|reasonix|opencode|gemini)$/);
+      const tokenMatch = url.pathname.match(tokenRouteRegex);
       if (tokenMatch) {
         const agent = tokenMatch[1] as AgentType;
         const sessions = await registry.discoverByAgent(agent);
@@ -96,6 +133,9 @@ export async function startServer(options: {
             name: session.name,
             size: session.size,
             lastModified: session.lastModified,
+            workspacePath: session.workspacePath,
+            isOrphanWorkspace: session.isOrphanWorkspace,
+            storageBreakdown: session.storageBreakdown,
           };
 
           if (scanner?.inspect) {
@@ -103,7 +143,9 @@ export async function startServer(options: {
               const detail = await scanner.inspect(session);
               entry.tokenUsage = detail.tokenUsage;
               entry.messageCount = detail.messageCount;
-            } catch { /* skip */ }
+            } catch {
+              /* skip */
+            }
           }
 
           results.push(entry);
@@ -113,7 +155,7 @@ export async function startServer(options: {
         return;
       }
 
-      const sessionMatch = url.pathname.match(/^\/api\/session\/(claude|copilot|codex|reasonix|opencode|gemini)\/(.+)$/);
+      const sessionMatch = url.pathname.match(sessionRouteRegex);
       if (sessionMatch) {
         const agent = sessionMatch[1] as AgentType;
         const id = decodeURIComponent(sessionMatch[2]);
@@ -144,7 +186,8 @@ export async function startServer(options: {
   const listenPort = port || 0;
   server.listen(listenPort, () => {
     const addr = server.address();
-    const actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
+    const actualPort =
+      typeof addr === 'object' && addr ? addr.port : listenPort;
     const url = `http://localhost:${actualPort}`;
 
     console.log('');
@@ -153,14 +196,15 @@ export async function startServer(options: {
     console.log(`  Press Ctrl+C to stop`);
     console.log('');
 
-    // 自动打开浏览器
-    const cmd = process.platform === 'win32' ? 'start'
-      : process.platform === 'darwin' ? 'open'
-      : 'xdg-open';
+    const cmd =
+      process.platform === 'win32'
+        ? 'start'
+        : process.platform === 'darwin'
+          ? 'open'
+          : 'xdg-open';
     exec(`${cmd} ${url}`);
   });
 
-  // 优雅退出
   process.on('SIGINT', () => {
     server.close();
     process.exit(0);

@@ -190,12 +190,13 @@ tr.session-row:hover{background:rgba(255,255,255,0.05)}
 
 <script>
 const AGENT_META = {
-  claude:  { name: 'Claude Code',       color: '#CC7832', initial: 'C' },
-  copilot: { name: 'GitHub Copilot',    color: '#00B8D4', initial: 'G' },
-  codex:   { name: 'Codex (OpenAI)',    color: '#10A37F', initial: 'X' },
-  reasonix:{ name: 'Reasonix',          color: '#7C5CFF', initial: 'R' },
-  opencode:{ name: 'OpenCode',          color: '#F97316', initial: 'O' },
-  gemini:  { name: 'Gemini CLI',        color: '#4285F4', initial: 'G' },
+  claude:      { name: 'Claude Code',       color: '#CC7832', initial: 'C' },
+  copilot:     { name: 'GitHub Copilot',    color: '#00B8D4', initial: 'G' },
+  codex:       { name: 'Codex (OpenAI)',    color: '#10A37F', initial: 'X' },
+  antigravity: { name: 'Antigravity',       color: '#FF4D8D', initial: 'A' },
+  reasonix:    { name: 'Reasonix',          color: '#7C5CFF', initial: 'R' },
+  opencode:    { name: 'OpenCode',          color: '#F97316', initial: 'O' },
+  gemini:      { name: 'Gemini CLI',        color: '#4285F4', initial: 'G' },
 };
 
 let currentAgent = null;
@@ -286,10 +287,42 @@ function renderOverview(data) {
       '<div class="stat-row"><span>Sessions</span><span class="stat-value">' + agent.sessionCount + '</span></div>' +
       '<div class="stat-row"><span>Storage</span><span class="stat-value">' + formatBytes(agent.totalSize) + '</span></div>';
 
+    if (agent.orphanSessionCount) {
+      html +=
+        '<div class="stat-row"><span style="color:#f59e0b">&#9888; Orphan Workspaces</span><span class="stat-value" style="color:#fbbf24">' +
+        agent.orphanSessionCount + ' (' + formatBytes(agent.orphanSize || 0) + ')</span></div>';
+    }
+
+    if (agent.storageBreakdown && (agent.storageBreakdown.mediaBytes > 0 || agent.storageBreakdown.checkpointBytes > 0)) {
+      html += storageBar(agent.storageBreakdown);
+    }
+
     card.innerHTML = html;
     card.onclick = function() { loadDetail(agent.agent); };
     grid.appendChild(card);
   });
+}
+
+function storageBar(bd) {
+  var t = bd.transcriptBytes || 0;
+  var m = bd.mediaBytes || 0;
+  var c = bd.checkpointBytes || 0;
+  var sum = Math.max(1, t + m + c);
+  var tp = Math.round((t / sum) * 100);
+  var mp = Math.round((m / sum) * 100);
+  var cp = Math.max(0, 100 - tp - mp);
+  return '<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07)">' +
+    '<div style="height:5px;display:flex;border-radius:3px;overflow:hidden;background:rgba(255,255,255,0.08);margin-bottom:5px">' +
+      '<div style="width:' + tp + '%;background:#38bdf8" title="Transcript/DB: ' + formatBytes(t) + '"></div>' +
+      '<div style="width:' + mp + '%;background:#a855f7" title="Media/Assets: ' + formatBytes(m) + '"></div>' +
+      '<div style="width:' + cp + '%;background:#f59e0b" title="Checkpoints: ' + formatBytes(c) + '"></div>' +
+    '</div>' +
+    '<div style="display:flex;justify-content:space-between;font-size:0.71rem;color:#94a3b8;gap:6px;flex-wrap:wrap">' +
+      '<span><span style="color:#38bdf8">&#9679;</span> Text ' + formatBytes(t) + '</span>' +
+      '<span><span style="color:#a855f7">&#9679;</span> Media ' + formatBytes(m) + '</span>' +
+      '<span><span style="color:#f59e0b">&#9679;</span> Ckpt ' + formatBytes(c) + '</span>' +
+    '</div>' +
+  '</div>';
 }
 
 function quotaBar(label, remainingPercent) {
@@ -400,10 +433,19 @@ function renderTokenTable(agent, sessions, meta) {
           }
           tokenStr += '</div></div>';
         }
+        var orphanPill = s.isOrphanWorkspace
+          ? ' <span style="font-size:0.7rem;color:#fbbf24;background:rgba(245,158,11,0.15);padding:1px 6px;border-radius:4px;margin-left:6px" title="Workspace folder missing on disk">&#9888; orphan</span>'
+          : '';
+        var sizeCell = '<div>' + formatBytes(s.size) + '</div>';
+        if (s.storageBreakdown && (s.storageBreakdown.mediaBytes > 0 || s.storageBreakdown.checkpointBytes > 0)) {
+          sizeCell += '<div style="font-size:0.72rem;color:#888">M:' +
+            formatBytes(s.storageBreakdown.mediaBytes) + ' · C:' +
+            formatBytes(s.storageBreakdown.checkpointBytes) + '</div>';
+        }
         return '<tr class="session-row" onclick="openSession(\\''+agent+'\\',\\''+s.id+'\\')">' +
           '<td style="max-width:120px;overflow:hidden;text-overflow:ellipsis" title="'+s.id+'">' + s.id.slice(0, 12) + '</td>' +
-          '<td>' + (s.name || '-') + '</td>' +
-          '<td>' + formatBytes(s.size) + '</td>' +
+          '<td>' + escapeHtml(s.name || '-') + orphanPill + '</td>' +
+          '<td>' + sizeCell + '</td>' +
           '<td style="white-space:normal;padding-top:6px;padding-bottom:6px">' + tokenStr + '</td>' +
           '<td>' + formatRelativeTime(s.lastModified) + '</td>' +
         '</tr>';
@@ -489,7 +531,15 @@ function renderModal(detail) {
   var modalTotal = (tu.input||0) + (tu.output||0) + (tu.cacheRead||0) + (tu.cacheCreate||0);
   html += metaItem('Total', formatTokens(modalTotal || undefined));
   html += metaItem('Last Modified', formatRelativeTime(s.lastModified));
+  if (s.workspacePath) {
+    var wsVal = escapeHtml(s.workspacePath) + (s.isOrphanWorkspace ? ' <span style="color:#fbbf24">(&#9888; orphan)</span>' : '');
+    html += metaItem('Workspace', wsVal);
+  }
   html += '</div>';
+
+  if (s.storageBreakdown) {
+    html += '<div style="margin-bottom:16px">' + storageBar(s.storageBreakdown) + '</div>';
+  }
 
   if (detail.firstUserMessage) {
     html += '<div style="margin-bottom:12px"><div class="label" style="color:#888;font-size:0.78rem;margin-bottom:4px">First Message</div>' +
