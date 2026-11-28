@@ -27,8 +27,13 @@ export class SkillRegistry {
     const platform = detectPlatform();
     const home = platform.homeDir;
 
+    const codexHome = process.env.CODEX_HOME || path.join(home, '.codex');
+    const agyConfig =
+      process.env.ANTIGRAVITY_CONFIG_DIR || path.join(home, '.gemini', 'config');
+
     this.addAgent('claude', path.join(home, '.claude', 'skills'), null);
-    this.addAgent('codex', path.join(home, '.codex', 'skills'), '.system');
+    this.addAgent('codex', path.join(codexHome, 'skills'), '.system');
+    this.addAgent('antigravity', path.join(agyConfig, 'skills'), null);
     this.addAgent('copilot', path.join(home, '.copilot', 'skills'), null);
     this.addAgent('reasonix', path.join(home, '.reasonix', 'skills'), null);
     this.addAgent('opencode', path.join(home, '.config', 'opencode', 'skills'), null);

@@ -1,7 +1,6 @@
 import { SkillRegistry } from './skills/skill-registry.js';
 import { ScannerRegistry } from './scanners/registry.js';
-
-const VALID_AGENTS = ['claude', 'copilot', 'codex', 'reasonix', 'opencode', 'gemini'];
+import { VALID_AGENTS, type AgentType } from './types.js';
 
 // ── Shell script generators ─────────────────────────────────────────
 
@@ -16,7 +15,9 @@ export function generateCompletionScript(shell: string): string {
     case 'powershell':
       return powershellScript();
     default:
-      throw new Error(`Unknown shell: ${shell}. Valid: bash, zsh, fish, powershell`);
+      throw new Error(
+        `Unknown shell: ${shell}. Valid: bash, zsh, fish, powershell`,
+      );
   }
 }
 
@@ -78,29 +79,28 @@ function filterPrefix(items: string[], prefix: string): string[] {
 
 // ── Main completion handler ────────────────────────────────────────
 
-export async function handleComplete(line: string, point: number): Promise<string[]> {
+export async function handleComplete(
+  line: string,
+  point: number,
+): Promise<string[]> {
   const rawText = line.slice(0, point);
-  // Commander may strip trailing spaces from --line, re-add one if point is past text
-  const text = point > rawText.length && !rawText.endsWith(' ') ? rawText + ' ' : rawText;
+  const text =
+    point > rawText.length && !rawText.endsWith(' ') ? rawText + ' ' : rawText;
   const tokens = tokenize(text);
 
-  // Nothing to complete
   if (tokens.length === 0) return [];
   if (tokens[0] !== 'vibe') return [];
 
   const words = tokens.slice(1);
-
-  // Cursor at end: point is past text end, or text ends with space
   const atEnd = point > rawText.length || rawText.endsWith(' ');
-  const partial = atEnd ? '' : (words.length > 0 ? words[words.length - 1] : '');
+  const partial = atEnd ? '' : words.length > 0 ? words[words.length - 1] : '';
   const consumed = atEnd ? words : words.slice(0, -1);
 
   const ctx = buildContext(consumed);
 
-  // Only complete when there's a partial word to match against (prefix-based)
   if (!partial) return [];
 
-  // 1. Completing a flag's value (previous word was a flag)
+  // 1. Completing a flag's value
   if (ctx.flagValueType === 'agent') {
     return filterPrefix(VALID_AGENTS, partial);
   }
@@ -108,7 +108,7 @@ export async function handleComplete(line: string, point: number): Promise<strin
     return [];
   }
 
-  // 2. Completing a flag (current word starts with -)
+  // 2. Completing a flag
   if (partial.startsWith('-')) {
     return filterPrefix(getFlagsForCommand(ctx.command), partial);
   }
@@ -128,14 +128,20 @@ export async function handleComplete(line: string, point: number): Promise<strin
   const sig = getCommandSignature(ctx.command);
   if (sig && ctx.argsConsumed < sig.args.length) {
     const argName = sig.args[ctx.argsConsumed];
-    return filterPrefix(await getArgCompletions(argName, ctx.agentFilter), partial);
+    return filterPrefix(
+      await getArgCompletions(argName, ctx.agentFilter),
+      partial,
+    );
   }
 
   // 6. Default: offer flags for the current command
   return filterPrefix(getFlagsForCommand(ctx.command), partial);
 }
 
-async function getArgCompletions(argName: string, agentFilter: string | null): Promise<string[]> {
+async function getArgCompletions(
+  argName: string,
+  agentFilter: string | null,
+): Promise<string[]> {
   if (argName === 'agent' || argName === 'agent-a' || argName === 'agent-b') {
     return VALID_AGENTS;
   }
@@ -154,10 +160,10 @@ async function getArgCompletions(argName: string, agentFilter: string | null): P
 // ── Context detection ──────────────────────────────────────────────
 
 interface CompletionContext {
-  command: string;        // e.g., "skills register"
-  argsConsumed: number;    // positional args consumed so far
-  flagValueType: 'agent' | 'string' | null;  // completing value for a flag
-  agentFilter: string | null;  // agent specified via -a/--agent (for session ID scoping)
+  command: string;
+  argsConsumed: number;
+  flagValueType: 'agent' | 'string' | null;
+  agentFilter: string | null;
 }
 
 function buildContext(words: string[]): CompletionContext {
@@ -170,22 +176,24 @@ function buildContext(words: string[]): CompletionContext {
   while (i < words.length) {
     const word = words[i];
 
-    // Check if this word is a flag that takes a value
     if (word === '-a' || word === '--agent') {
       i++;
       if (i < words.length) {
-        // Value already provided, consume it and continue
         agentFilter = words[i];
         i++;
         continue;
       } else {
-        // Value not yet provided — next completion should be an agent
         flagValueType = 'agent';
         break;
       }
     }
 
-    if (word === '-t' || word === '--to' || word === '-f' || word === '--from') {
+    if (
+      word === '-t' ||
+      word === '--to' ||
+      word === '-f' ||
+      word === '--from'
+    ) {
       i++;
       if (i < words.length) {
         i++;
@@ -196,7 +204,14 @@ function buildContext(words: string[]): CompletionContext {
       }
     }
 
-    if (word === '-d' || word === '--older-than-days' || word === '-s' || word === '--since' || word === '-n' || word === '--limit') {
+    if (
+      word === '-d' ||
+      word === '--older-than-days' ||
+      word === '-s' ||
+      word === '--since' ||
+      word === '-n' ||
+      word === '--limit'
+    ) {
       i++;
       if (i < words.length) {
         i++;
@@ -207,22 +222,18 @@ function buildContext(words: string[]): CompletionContext {
       }
     }
 
-    // Boolean flags and unknown flags
     if (word.startsWith('-')) {
       i++;
       continue;
     }
 
-    // Subcommand or argument
     if (command === '') {
-      // Check if it's a top-level command
       if (TOP_LEVEL_COMMANDS.has(word)) {
         command = word;
         i++;
         continue;
       }
     } else {
-      // Check if it's a subcommand
       const subs = COMMAND_TREE[command];
       if (subs && word in subs) {
         command = `${command} ${word}`;
@@ -231,7 +242,6 @@ function buildContext(words: string[]): CompletionContext {
       }
     }
 
-    // Must be a positional argument
     argsConsumed++;
     i++;
   }
@@ -242,8 +252,16 @@ function buildContext(words: string[]): CompletionContext {
 // ── Command definitions ────────────────────────────────────────────
 
 const TOP_LEVEL_COMMANDS = new Set([
-  'list', 'delete', 'delete-id', 'prune', 'search', 'stats',
-  'inspect', 'doctor', 'skills', 'completion',
+  'list',
+  'delete',
+  'delete-id',
+  'prune',
+  'search',
+  'stats',
+  'inspect',
+  'doctor',
+  'skills',
+  'completion',
 ]);
 
 interface CommandSig {
@@ -252,25 +270,42 @@ interface CommandSig {
 }
 
 const COMMAND_SIGNATURES: Record<string, CommandSig> = {
-  '':                          { args: [], flags: ['--version', '--help'] },
-  'list':                      { args: [], flags: ['-a', '--agent', '--json', '--help'] },
-  'delete':                    { args: [], flags: ['-a', '--agent', '--all', '--help'] },
-  'delete-id':                 { args: ['id'], flags: ['-a', '--agent', '--help'] },
-  'prune':                     { args: [], flags: ['-d', '--older-than-days', '-a', '--agent', '--dry-run', '--help'] },
-  'search':                    { args: ['query'], flags: ['-a', '--agent', '-s', '--since', '-n', '--limit', '--help'] },
-  'stats':                     { args: [], flags: ['--help'] },
-  'inspect':                   { args: ['id'], flags: ['-a', '--agent', '--help'] },
-  'doctor':                    { args: [], flags: ['--help'] },
-  'skills':                    { args: [], flags: ['--json', '--help'] },
-  'skills register':           { args: ['name'], flags: ['-t', '--to', '-f', '--from', '--help'] },
-  'skills deregister':         { args: ['name'], flags: ['-f', '--from', '--help'] },
-  'skills inspect':            { args: ['name'], flags: ['--help'] },
-  'skills diff':               { args: ['name', 'agent-a', 'agent-b'], flags: ['--help'] },
-  'completion':                { args: ['shell'], flags: ['--help'] },
+  '': { args: [], flags: ['--version', '--help'] },
+  list: { args: [], flags: ['-a', '--agent', '--orphan', '--json', '--help'] },
+  delete: { args: [], flags: ['-a', '--agent', '--all', '--help'] },
+  'delete-id': { args: ['id'], flags: ['-a', '--agent', '--help'] },
+  prune: {
+    args: [],
+    flags: [
+      '-d',
+      '--older-than-days',
+      '--orphan',
+      '-a',
+      '--agent',
+      '--dry-run',
+      '--help',
+    ],
+  },
+  search: {
+    args: ['query'],
+    flags: ['-a', '--agent', '-s', '--since', '-n', '--limit', '--help'],
+  },
+  stats: { args: [], flags: ['-p', '--port', '--help'] },
+  inspect: { args: ['id'], flags: ['-a', '--agent', '--help'] },
+  doctor: { args: [], flags: ['--help'] },
+  skills: { args: [], flags: ['--json', '--help'] },
+  'skills register': {
+    args: ['name'],
+    flags: ['-t', '--to', '-f', '--from', '--help'],
+  },
+  'skills deregister': { args: ['name'], flags: ['-f', '--from', '--help'] },
+  'skills inspect': { args: ['name'], flags: ['--help'] },
+  'skills diff': { args: ['name', 'agent-a', 'agent-b'], flags: ['--help'] },
+  completion: { args: ['shell'], flags: ['--help'] },
 };
 
 const COMMAND_TREE: Record<string, Record<string, boolean>> = {
-  'skills': { 'register': true, 'deregister': true, 'inspect': true, 'diff': true },
+  skills: { register: true, deregister: true, inspect: true, diff: true },
 };
 
 function getCommandSignature(command: string): CommandSig {
@@ -278,7 +313,20 @@ function getCommandSignature(command: string): CommandSig {
 }
 
 function allCommands(): string[] {
-  return ['list', 'delete', 'delete-id', 'prune', 'search', 'stats', 'inspect', 'doctor', 'skills', 'completion', '--help', '--version'];
+  return [
+    'list',
+    'delete',
+    'delete-id',
+    'prune',
+    'search',
+    'stats',
+    'inspect',
+    'doctor',
+    'skills',
+    'completion',
+    '--help',
+    '--version',
+  ];
 }
 
 function getFlagsForCommand(command: string): string[] {
@@ -288,8 +336,12 @@ function getFlagsForCommand(command: string): string[] {
 // ── Dynamic value discovery ────────────────────────────────────────
 
 let _skillNames: string[] | null = null;
-let _sessionIdCache: { ids: string[]; timestamp: number } | null = null;
-const SESSION_CACHE_TTL = 30_000; // 30 seconds
+let _sessionIdCache: {
+  agent: string | null;
+  ids: string[];
+  timestamp: number;
+} | null = null;
+const SESSION_CACHE_TTL = 30_000;
 
 async function discoverSkillNames(): Promise<string[]> {
   if (_skillNames !== null) return _skillNames;
@@ -305,8 +357,11 @@ async function discoverSkillNames(): Promise<string[]> {
 
 async function discoverSessionIds(agent: string | null): Promise<string[]> {
   const now = Date.now();
-  // Cache key includes agent since different filters produce different lists
-  if (_sessionIdCache && (now - _sessionIdCache.timestamp) < SESSION_CACHE_TTL) {
+  if (
+    _sessionIdCache &&
+    _sessionIdCache.agent === agent &&
+    now - _sessionIdCache.timestamp < SESSION_CACHE_TTL
+  ) {
     return _sessionIdCache.ids;
   }
 
@@ -314,13 +369,13 @@ async function discoverSessionIds(agent: string | null): Promise<string[]> {
     const registry = new ScannerRegistry();
     let sessions;
     if (agent) {
-      sessions = await registry.discoverByAgent(agent as import('./types.js').AgentType);
+      sessions = await registry.discoverByAgent(agent as AgentType);
     } else {
       const groups = await registry.discoverAll();
       sessions = groups.flatMap((g) => g.sessions);
     }
     const ids = sessions.map((s) => s.id);
-    _sessionIdCache = { ids, timestamp: now };
+    _sessionIdCache = { agent, ids, timestamp: now };
     return ids;
   } catch {
     return [];

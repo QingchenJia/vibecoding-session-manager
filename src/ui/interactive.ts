@@ -1,6 +1,6 @@
 import { checkbox, confirm, select } from '@inquirer/prompts';
 import chalk from 'chalk';
-import type { Session, SessionGroup, AgentType } from '../types.js';
+import type { SessionGroup, AgentType } from '../types.js';
 import type { ScannerRegistry } from '../scanners/registry.js';
 import { formatRelativeTime, formatBytes, truncate } from '../utils/formatters.js';
 import { getAgentDisplayName, getAgentColor } from './display.js';
@@ -15,12 +15,12 @@ export async function interactiveDelete(
   }
 
   // Step 1: Choose an agent group or "All"
-  const flatSessions = groups.flatMap((g) => g.sessions); // eslint-disable-line
+  const flatSessions = groups.flatMap((g) => g.sessions);
 
   const agentChoices: Array<{
     name: string;
     value: AgentType | 'all';
-    description?: string; // eslint-disable-line
+    description?: string;
   }> = [
     {
       name: chalk.red.bold('All agents'),
@@ -32,10 +32,12 @@ export async function interactiveDelete(
     ...groups.map((g) => {
       const color = getAgentColor(g.agent);
       const totalSize = g.sessions.reduce((s, x) => s + x.size, 0);
+      const orphans = g.sessions.filter((x) => x.isOrphanWorkspace).length;
+      const orphanInfo = orphans > 0 ? `, ${orphans} orphan` : '';
       return {
         name: color.bold(getAgentDisplayName(g.agent)),
         value: g.agent,
-        description: `${g.sessions.length} sessions, ${formatBytes(totalSize)}`,
+        description: `${g.sessions.length} sessions, ${formatBytes(totalSize)}${orphanInfo}`,
       };
     }),
   ];
@@ -61,10 +63,13 @@ export async function interactiveDelete(
     message: 'Select sessions to delete (space to toggle, enter to confirm):',
     pageSize: 15,
     loop: false,
-    choices: targetSessions.map((s) => ({
-      name: `${truncate(s.name, 45).padEnd(45)} ${formatRelativeTime(s.lastModified).padStart(12)} ${formatBytes(s.size).padStart(7)}`,
-      value: s,
-    })),
+    choices: targetSessions.map((s) => {
+      const orphanTag = s.isOrphanWorkspace ? chalk.yellow(' [orphan]') : '';
+      return {
+        name: `${truncate(s.name, 42).padEnd(42)} ${formatRelativeTime(s.lastModified).padStart(12)} ${formatBytes(s.size).padStart(8)}${orphanTag}`,
+        value: s,
+      };
+    }),
   });
 
   if (selected.length === 0) {
@@ -91,7 +96,9 @@ export async function interactiveDelete(
   for (const session of selected) {
     const scanner = registry.get(session.agent);
     if (!scanner) {
-      console.log(`  ${chalk.red('✗')} ${truncate(session.name, 40)} — scanner not found`);
+      console.log(
+        `  ${chalk.red('✗')} ${truncate(session.name, 40)} — scanner not found`,
+      );
       continue;
     }
 
@@ -100,11 +107,15 @@ export async function interactiveDelete(
     );
     const success = await scanner.delete(session);
     if (success) {
-      console.log(`\r  ${chalk.green('✓')} Deleted ${chalk.cyan(truncate(session.name, 40))} (${formatBytes(session.size)})`);
+      console.log(
+        `\r  ${chalk.green('✓')} Deleted ${chalk.cyan(truncate(session.name, 40))} (${formatBytes(session.size)})`,
+      );
       deleted++;
       freed += session.size;
     } else {
-      console.log(`\r  ${chalk.red('✗')} Failed to delete ${truncate(session.name, 40)}`);
+      console.log(
+        `\r  ${chalk.red('✗')} Failed to delete ${truncate(session.name, 40)}`,
+      );
     }
   }
 
